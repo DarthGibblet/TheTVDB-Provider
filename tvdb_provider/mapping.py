@@ -415,7 +415,10 @@ def people_from(record):
         role = text_of(char.get('name')).strip()
         if role:
             entry['role'] = role
-        thumb = _image_url(char.get('image'))
+        if config.use_cast_character_images:
+            thumb = _image_url(char.get('image'))
+        else:
+            thumb = _image_url(char.get('personImgURL'))
         if thumb:
             entry['thumb'] = thumb
         roles.append(entry)
