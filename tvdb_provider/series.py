@@ -21,7 +21,7 @@ from datetime import date
 from flask import Blueprint, jsonify, request
 
 from .config import config, truthy
-from . import mapping, tvdb
+from . import locale, mapping, tvdb
 
 log = logging.getLogger(__name__)
 
@@ -231,17 +231,59 @@ def ordered_episodes(series_id, order, fallback=True):
     nothing: TheTVDB's own note is that "episodes don't have to exist
     within every season type", and an empty season is read by Plex as
     authoritative rather than as something to retry.
+
+    Titles and overviews come in the request's language where TheTVDB has
+    them; see translate_episodes.
     """
+    used = order
     rows = tvdb.series_episodes(series_id, order)
-    if rows:
-        return rows
     if rows is None:
         return None
-    if fallback and config.order_fallback and order != 'default':
+    if not rows:
+        if not (fallback and config.order_fallback and order != 'default'):
+            return []
         log.info('series %s has no episodes in %r order; using default',
                  series_id, order)
-        return tvdb.series_episodes(series_id, 'default')
-    return []
+        used = 'default'
+        rows = tvdb.series_episodes(series_id, used)
+        if not rows:
+            return rows
+    return translate_episodes(series_id, used, rows)
+
+
+def translate_episodes(series_id, order, rows):
+    """rows with name and overview in the request's language.
+
+    TheTVDB's /episodes/{type}/{lang} list is the same list in the same
+    order, with name null and overview "" where there is no translation.
+    Each field is taken from the first language that has it, else left as
+    the base list has it. Numbers, ids and dates always come from the base
+    list. A language that is the show's original language is skipped: the
+    base list is already in it. Returns copies; the cached rows are shared.
+    """
+    base = tvdb.series(series_id)
+    original = base.get('originalLanguage') if isinstance(base, dict) \
+        else None
+    wanted = [lang for lang in locale.request_languages() if lang != original]
+    if not wanted:
+        return rows
+    ids = [row.get('id') for row in rows if isinstance(row, dict)]
+    texts = {}
+    for lang in wanted:
+        for row in tvdb.series_episodes(series_id, order, lang=lang) or []:
+            if not isinstance(row, dict) or row.get('id') is None:
+                continue
+            entry = texts.setdefault(row['id'], {})
+            for field in ('name', 'overview'):
+                value = row.get(field)
+                if field not in entry and isinstance(value, str) and \
+                        value.strip():
+                    entry[field] = value
+        if all(len(texts.get(i, ())) == 2 for i in ids):
+            break
+    return [dict(row, **texts[row.get('id')])
+            if isinstance(row, dict) and texts.get(row.get('id')) else row
+            for row in rows]
 
 
 def episode_numbers(ep, order):
@@ -264,6 +306,36 @@ def episode_numbers(ep, order):
 
 
 # -------------------------------------------------------------------- mapping
+
+def content_rating(record):
+    """The rating for the library's certification country, in Plex's form.
+
+    TheTVDB lists one rating per country (Breaking Bad: gbr 18, usa TV-MA).
+    Taken in order: the library's country, the show's own country, the US,
+    then whatever is listed first. Plex writes US ratings bare and every
+    other country's with a prefix: TV-MA, gb/18, de/16.
+    """
+    ratings = [r for r in (record.get('contentRatings') or [])
+               if isinstance(r, dict) and r.get('name')]
+    if not ratings:
+        return None
+    by_country = {}
+    for r in ratings:
+        by_country.setdefault(mapping.text_of(r.get('country')).lower(), r)
+    for country in (locale.request_country(),
+                    mapping.text_of(record.get('originalCountry')).lower(),
+                    'usa'):
+        if country in by_country:
+            chosen = by_country[country]
+            break
+    else:
+        chosen = ratings[0]
+    country = mapping.text_of(chosen.get('country')).lower()
+    prefix = locale.COUNTRY_ALPHA2.get(country)
+    if country == 'usa' or not prefix:
+        return chosen['name']
+    return '%s/%s' % (prefix, chosen['name'])
+
 
 def series_to_show(series, identifier, extended=None, translations=None,
                    order=None):
@@ -299,11 +371,9 @@ def series_to_show(series, identifier, extended=None, translations=None,
     if isinstance(runtime, int) and runtime > 0:
         item['duration'] = runtime * 60000
 
-    rating = record.get('contentRatings')
-    if isinstance(rating, list) and rating:
-        first = rating[0]
-        if isinstance(first, dict) and first.get('name'):
-            item['contentRating'] = first['name']
+    rating = content_rating(record)
+    if rating:
+        item['contentRating'] = rating
 
     networks = record.get('companies')
     if isinstance(networks, list):
@@ -507,8 +577,7 @@ def season_posters(series_id, order):
     if not isinstance(extended, dict):
         return {}
 
-    prefer = [config.language] + [l for l in config.language_fallbacks
-                                  if l != config.language]
+    prefer = locale.request_languages()
 
     best = {}
     for art in (extended.get('artworks') or []):
@@ -634,7 +703,8 @@ def make_tv_provider(name, identifier, title):
         base = extended or tvdb.series(series_id)
         if not base:
             return None, None, None
-        translations = tvdb.series_translation(series_id, config.language)
+        translations = mapping.merged_translation(
+            tvdb.series_translation, series_id, locale.request_languages())
         return base, extended, translations
 
     @bp.route('', methods=['GET'])
@@ -658,8 +728,26 @@ def make_tv_provider(name, identifier, title):
 
     # ------------------------------------------------------------- matching
 
+    def series_from_remote(remote):
+        """A series id for an IMDb or TMDB id, else None.
+
+        Only series rows count. TMDB numbers TV shows and movies
+        separately, so /search/remoteid/1437 returns Firefly and also an
+        unrelated movie with the same number.
+        """
+        for row in tvdb.search_remote_id(remote):
+            record = row.get('series') if isinstance(row, dict) else None
+            if isinstance(record, dict) and record.get('id'):
+                return record['id']
+        return None
+
     def series_from_hints(hints):
-        """A series id from an explicit guid or an id hint, else None."""
+        """A series id from a GUID or an id hint, else None.
+
+        In order: our own or a TheTVDB GUID (including the one the built-in
+        TheTVDB agent or HAMA left behind), a {tvdb-...} hint, an IMDb or
+        TMDB GUID, then an {imdb-...} or {tmdb-...} hint.
+        """
         if not config.match_by_id_hint:
             return None
         found = mapping.guid_tvdb_id(hints, identifier)
@@ -669,18 +757,20 @@ def make_tv_provider(name, identifier, title):
             found = mapping.extract_tvdb_id(mapping.hint(hints, keys))
             if found:
                 return found
+        for value in mapping.hint_guids(hints):
+            parsed = mapping.parse_guid(value, identifier)
+            if parsed and parsed[0] in ('imdb', 'tmdb'):
+                found = series_from_remote(parsed[1])
+                if found:
+                    return found
         # A folder carrying only {imdb-...} or {tmdb-...} still resolves,
         # which is common for Sonarr-managed libraries.
         for keys in (mapping.TITLE_KEYS, mapping.FILE_KEYS):
             remote = mapping.extract_remote_id(mapping.hint(hints, keys))
-            if not remote:
-                continue
-            for row in tvdb.search_remote_id(remote):
-                record = row.get('series') if isinstance(row, dict) else None
-                if isinstance(record, dict) and record.get('id'):
-                    return record['id']
-                if isinstance(row, dict) and row.get('tvdb_id'):
-                    return row['tvdb_id']
+            if remote:
+                found = series_from_remote(remote)
+                if found:
+                    return found
         return None
 
     def match_show(hints):
@@ -706,6 +796,7 @@ def make_tv_provider(name, identifier, title):
             # A wrong year in a folder name should not cost the match.
             results = tvdb.search(query)
 
+        languages = locale.request_languages()
         items = []
         for idx, row in enumerate(results):
             if not isinstance(row, dict):
@@ -719,13 +810,16 @@ def make_tv_provider(name, identifier, title):
                 'key': '/library/metadata/%s' % show_key(series_id),
                 'guid': '%s://show/%s' % (identifier, show_key(series_id)),
                 'type': 'show',
-                'title': mapping.text_of(row.get('name')),
+                'title': mapping.in_language(row.get('translations'),
+                                             languages,
+                                             mapping.text_of(row.get('name'))),
                 'score': max(1, 100 - idx * 2),
             }
             year_value = mapping.text_of(row.get('year'))
             if year_value.isdigit():
                 item['year'] = int(year_value)
-            overview = row.get('overview')
+            overview = mapping.in_language(row.get('overviews'), languages,
+                                           row.get('overview'))
             if isinstance(overview, str) and overview:
                 item['summary'] = overview
             thumb = mapping._image_url(row.get('image_url')) or \
@@ -891,7 +985,8 @@ def make_tv_provider(name, identifier, title):
             ep = tvdb.episode_extended(ident) or tvdb.episode(ident)
             if not ep:
                 return not_found()
-            translations = tvdb.episode_translation(ident, config.language)
+            translations = mapping.merged_translation(
+                tvdb.episode_translation, ident, locale.request_languages())
             series_id = ep.get('seriesId')
             base = tvdb.series(series_id) if series_id else None
             if not series_id:

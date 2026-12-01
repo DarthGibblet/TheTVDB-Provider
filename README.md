@@ -43,14 +43,25 @@ The menu for each show only lists the orders that have episodes. TheTVDB sometim
 
 - Per-show episode ordering through Plex's own menu: aired, DVD, absolute, alternate, regional, alternate DVD and alternate 2, whichever the show has
 - Season types and artwork types read from TheTVDB's live lists, not a hardcoded table
-- Posters ranked by your language first, then by TheTVDB's community score. Textless art is preferred over the wrong language
+- Each library gets its own language, taken from the library's settings in Plex: show and episode titles, summaries, posters and the Fix Match list. A German library and an English one can share the same provider
+- Age ratings for the library's certification country, so a UK library gets the UK rating for a show and a US library the US one
+- Posters ranked by the library's language first, then by TheTVDB's community score. Textless art is preferred over the wrong language
 - Season posters matched to the order you picked
-- Translations preferred, so a Japanese show comes through in English rather than romaji
+- Anything TheTVDB hasn't translated falls back to English before the original language, so an untranslated anime in a German library comes through in English rather than romaji
+- Switching a library over from Plex's built-in TheTVDB agent keeps every show on the same series. Plex passes along the old agent's id and the provider matches on it instead of searching by title. IMDb and TMDB ids from other agents work the same way
 - `{tvdb-121361}` in a folder name pins a show that keeps matching wrong. `{imdb-tt…}` and `{tmdb-…}` work too, which helps with Sonarr folders that don't carry a TVDB id
 - Caching in tiers: an hour for most things, a day for episode lists, a week for reference data
 - When TheTVDB is down or your key fails, Plex gets a 503 rather than an empty answer. Plex trusts an empty answer and quietly switches the library back to its built-in agent
 - A self-test endpoint that walks through login, search, episodes and the mapped output, and tells you which step broke
 - Docker images on GHCR, non-root, with a healthcheck
+
+## Upgrading to 1.1.0
+
+1.1.0 changes what `TVDB_LANGUAGE` means. It used to be the language for everything, defaulting to English. Now each library uses the language set in its own Plex settings, and `TVDB_LANGUAGE` is an override: if it's set, every library gets that language no matter what Plex asks for.
+
+So if you set `TVDB_LANGUAGE` before only because there was no other way to get your language, take it out of your `.env` and let Plex decide. If you left it alone, nothing changes for an English library.
+
+Age ratings change too. 1.0.x sent whichever rating TheTVDB listed first, which for some shows was another country's. A US library could get a UK "18" where it should have had TV-MA. Ratings now follow the library's certification country, so expect some to change on the next Refresh Metadata.
 
 ## Upgrading from 1.0.0
 
@@ -93,7 +104,7 @@ To update: `docker compose pull && docker compose up -d`
 ```yaml
 services:
   tvdb-provider:
-    image: ghcr.io/o51r15/tvdb-provider:latest   # or pin a version, e.g. :1.0.1
+    image: ghcr.io/o51r15/tvdb-provider:latest   # or pin a version, e.g. :1.1.0
     container_name: tvdb-provider
     restart: unless-stopped
     ports:
@@ -130,6 +141,8 @@ A few things worth knowing:
 - **Artwork changes need a Refresh Metadata.** Plex keeps the posters it already has.
 - **So do changes to the Episode ordering menu.** Plex stores each show's list of orders, so turning `TVDB_FULL_ORDERS_ONLY` on or off, or TheTVDB adding an order, only shows up after a Refresh Metadata on that show.
 - **If the new agent isn't in the dropdown,** hard-refresh Plex Web (`Ctrl+Shift+R`). The list is cached in the browser.
+- **Language and ratings come from the library.** The language is the library's **General** setting. The country used for age ratings is **Advanced → Certification country**. Change either, then Refresh Metadata.
+- **Coming from Plex's built-in TheTVDB agent?** Switch the library's agent and Refresh Metadata. Shows that agent matched keep the same series here, because Plex sends the old id along. Shows that were on another custom provider get matched again by title.
 
 ## Configuration
 
@@ -139,11 +152,12 @@ Everything is an environment variable. The provider API has no settings page in 
 |---|---|---|
 | `TVDB_API_KEY` | | **Required.** A v4 key from [your API page](https://www.thetvdb.com/api-information) |
 | `TVDB_PIN` | | Your subscriber PIN. Needed with a user-supported key, not with a licensed one |
-| `TVDB_LANGUAGE` | `eng` | Language for translations and artwork |
+| `TVDB_LANGUAGE` | | Leave unset to use each library's language from Plex. Set it (`eng`, `deu`, `fra` and so on) to force one language on every library |
+| `TVDB_LANGUAGE_FALLBACKS` | `eng` | Tried in order when the library's language has no translation |
 | `TVDB_ORDER_FALLBACK` | `true` | If a show has no aired-order episodes, serve its default order instead of nothing |
 | `TVDB_FULL_ORDERS_ONLY` | `false` | `true` only lists an order (DVD, absolute and so on) if it has every released episode. With `false`, partial orders are listed too, and episodes they're missing lose their metadata when picked |
 | `TVDB_EPISODE_CACHE_TTL` | `86400` | Episode lists are the slowest call and rarely change |
-| `TVDB_MATCH_BY_ID_HINT` | `true` | Use `{tvdb-…}`, `{imdb-…}` and `{tmdb-…}` from folder and file names |
+| `TVDB_MATCH_BY_ID_HINT` | `true` | Use `{tvdb-…}`, `{imdb-…}` and `{tmdb-…}` from folder and file names, and ids passed on from a library's previous agent |
 
 The rest are on the **[Configuration](https://github.com/o51r15/TheTVDB-Provider/wiki/Configuration)** wiki page.
 
@@ -165,9 +179,9 @@ Some of how Plex talks to providers isn't documented, and I found most of it by 
 |---|---|---|
 | `ghcr.io/o51r15/tvdb-provider:dev` | On every push to `main` | Yes, follows the latest commit |
 | `ghcr.io/o51r15/tvdb-provider:latest` | On tagged releases | Yes, follows the newest release |
-| `ghcr.io/o51r15/tvdb-provider:1.0.1` | For that release | No. Pin to this |
+| `ghcr.io/o51r15/tvdb-provider:1.1.0` | For that release | No. Pin to this |
 
-Image tags have no `v` in front, even though git tags do: `git tag v1.0.1` builds `:1.0.1`. `:dev` is where changes land first and can break.
+Image tags have no `v` in front, even though git tags do: `git tag v1.1.0` builds `:1.1.0`. `:dev` is where changes land first and can break.
 
 ## Tests
 
@@ -175,7 +189,7 @@ Image tags have no `v` in front, even though git tags do: `git tag v1.0.1` build
 python3 tests/test_provider.py
 ```
 
-38 tests. TheTVDB is stubbed, so no key is needed. Each one was written for a bug that actually happened: the config fallbacks, the many names Plex uses for the same hint, id hints, artwork language ranking, the cache, and how episode orders are listed, requested and carried in keys.
+70 tests. TheTVDB is stubbed, so no key is needed. Most were written for a bug that actually happened: the config fallbacks, the many names Plex uses for the same hint, id hints and GUIDs from other agents, artwork language ranking, the cache, and how episode orders are listed, requested and carried in keys. The language and country tests check every code in the lookup tables against TheTVDB's own list, so a wrong code fails the build.
 
 ## Documentation
 
@@ -206,6 +220,7 @@ Python 3.9+ (`python:3.15-slim` in the image), Flask, gunicorn, `requests`, an i
 ## Related projects
 
 - [TVmaze-Provider](https://github.com/o51r15/TVmaze-Provider) is the same kind of provider for TVmaze. It needs no API key, and its DVD release and other alternate episode orders show up in the same Episode ordering menu.
+- [Fanart.tv-Provider](https://github.com/o51r15/Fanart.tv-Provider) adds fanart.tv posters, backgrounds, clear logos and banners. It goes under this provider in the same agent as an additional provider, and picks up the TheTVDB id this one matched.
 
 ## Contributing
 

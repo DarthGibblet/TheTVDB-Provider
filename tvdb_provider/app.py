@@ -39,7 +39,7 @@ def create_app():
             'status': 'ok',
             'apiKeyConfigured': bool(config.api_key),
             'pinConfigured': bool(config.pin),
-            'language': config.language,
+            'languageOverride': config.language or None,
             'provider': {'path': PATH, 'identifier': config.identifier,
                          'title': config.title, 'version': config.version},
             'orderFallback': config.order_fallback,

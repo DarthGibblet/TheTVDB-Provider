@@ -125,6 +125,66 @@ class HintTest(unittest.TestCase):
         self.assertEqual(mapping.extract_remote_id('X {tmdb-1437}'), '1437')
         self.assertIsNone(mapping.extract_remote_id('X'))
 
+    def test_parse_guid(self):
+        own = 'tv.plex.agents.custom.tvdb'
+        cases = [
+            (own + '://show/show-78874', ('own', '78874')),
+            (own + '://season/season-78874-dvd-1', ('own', '78874')),
+            (own + '://season/season-78874-3', ('own', '78874')),
+            (own + '://episode/ep-297989', None),
+            ('tvdb://78874', ('tvdb', '78874')),
+            ('com.plexapp.agents.thetvdb://354020?lang=de', ('tvdb', '354020')),
+            ('com.plexapp.agents.thetvdb://78874/1/2?lang=en',
+             ('tvdb', '78874')),
+            ('COM.PLEXAPP.AGENTS.THETVDB://78874', ('tvdb', '78874')),
+            ('com.plexapp.agents.hama://tvdb-78874?lang=en', ('tvdb', '78874')),
+            ('com.plexapp.agents.hama://tvdb2-78874?lang=en',
+             ('tvdb', '78874')),
+            ('com.plexapp.agents.hama://tvdb4-78874-s1', ('tvdb', '78874')),
+            ('com.plexapp.agents.hama://tvdb5-78874', None),
+            ('com.plexapp.agents.hama://anidb-1234?lang=en', None),
+            ('imdb://tt0303461', ('imdb', 'tt0303461')),
+            ('com.plexapp.agents.imdb://tt0303461?lang=en',
+             ('imdb', 'tt0303461')),
+            ('tmdb://1437', ('tmdb', '1437')),
+            ('com.plexapp.agents.themoviedb://1437?lang=en', ('tmdb', '1437')),
+            ('plex://show/5d9c086c46115600200aa2fe', None),
+            ('local://12345', None),
+            ('other.agent://tvdb://78874', None),
+            ('', None), (None, None), ('garbage', None),
+        ]
+        for value, expected in cases:
+            self.assertEqual(mapping.parse_guid(value, own), expected, value)
+
+    def test_hint_guids(self):
+        self.assertEqual(mapping.hint_guids({'guid': 'tvdb://1'}),
+                         ['tvdb://1'])
+        self.assertEqual(
+            mapping.hint_guids({'guid': 'tvdb://1',
+                                'guids': ['imdb://tt1', 'tvdb://1'],
+                                'Guid': [{'id': 'tmdb://2'}, {'x': 1}]}),
+            ['tvdb://1', 'imdb://tt1', 'tmdb://2'])
+        self.assertEqual(mapping.hint_guids({}), [])
+        self.assertEqual(mapping.hint_guids(None), [])
+
+    def test_guid_tvdb_id_legacy(self):
+        own = 'tv.plex.agents.custom.tvdb'
+        for value in ('com.plexapp.agents.thetvdb://354020?lang=de',
+                      'tvdb://354020',
+                      'com.plexapp.agents.hama://tvdb3-354020'):
+            self.assertEqual(mapping.guid_tvdb_id({'guid': value}, own),
+                             '354020', value)
+        # An IMDb GUID first must not hide a TheTVDB one after it.
+        self.assertEqual(
+            mapping.guid_tvdb_id({'Guid': [{'id': 'imdb://tt1'},
+                                           {'id': 'tvdb://354020'}]}, own),
+            '354020')
+        self.assertIsNone(mapping.guid_tvdb_id({'guid': 'imdb://tt1'}, own))
+        self.assertIsNone(
+            mapping.guid_tvdb_id({'guid': own + '://episode/ep-297989'}, own))
+        self.assertEqual(mapping.guid_tvdb_id({'guid': 'tvdb-78874'}, own),
+                         '78874')
+
     def test_guid_tvdb_id(self):
         ident = 'tv.plex.agents.custom.tvdb.dvd'
         self.assertEqual(
@@ -166,6 +226,22 @@ class ImageTest(unittest.TestCase):
                          'http://x/b.jpg')
         self.assertIsNone(mapping._image_url(None))
         self.assertIsNone(mapping._image_url({}))
+
+    def test_images_follow_the_request_language(self):
+        from flask import Flask
+        record = {'artworks': [
+            {'type': 2, 'image': 'https://x/en.jpg', 'language': 'eng',
+             'score': 100},
+            {'type': 2, 'image': 'https://x/de.jpg', 'language': 'deu',
+             'score': 1},
+        ]}
+        app = Flask('art-test')
+        with app.test_request_context('/?X-Plex-Language=de'):
+            urls = [i['url'] for i in mapping.images_for(record, 'T')]
+        self.assertEqual(urls, ['https://x/de.jpg', 'https://x/en.jpg'])
+        with app.test_request_context('/'):
+            urls = [i['url'] for i in mapping.images_for(record, 'T')]
+        self.assertEqual(urls[0], 'https://x/en.jpg')
 
     def test_images_for_dedupes(self):
         record = {'image': 'http://x/a.jpg', 'poster': 'http://x/a.jpg',
@@ -478,6 +554,318 @@ class EpisodeOrderTest(unittest.TestCase):
         self.assertEqual(season['Children']['Metadata'][0]['title'],
                          'Serenity')
 
+    def match(self, body, remote=None):
+        """POST a show match with remote-id lookups and title search
+        stubbed, returning (ratingKeys, ids looked up, titles searched)."""
+        looked, searched = [], []
+        remote = remote or {}
+        saved = tvdb.search_remote_id, tvdb.search
+
+        def fake_remote(rid):
+            looked.append(rid)
+            return remote.get(rid, [])
+
+        def fake_search(query, *args, **kwargs):
+            searched.append(query)
+            return []
+        tvdb.search_remote_id, tvdb.search = fake_remote, fake_search
+        try:
+            body = dict({'type': 2}, **body)
+            response = self.client.post('/tvdb/library/metadata/matches',
+                                        json=body)
+            self.assertEqual(response.status_code, 200)
+            items = response.get_json()['MediaContainer'].get('Metadata', [])
+        finally:
+            tvdb.search_remote_id, tvdb.search = saved
+        return [i['ratingKey'] for i in items], looked, searched
+
+    FIREFLY_REMOTE = {
+        'tt0303461': [{'series': {'id': 78874}}],
+        # TMDB numbers TV and movies separately; TheTVDB returns both.
+        '1437': [{'movie': {'id': 61037}}, {'series': {'id': 78874}}],
+        '9999': [{'movie': {'id': 61037}}],
+    }
+
+    def test_legacy_tvdb_guid_matches_without_search(self):
+        # The built-in TheTVDB agent's GUID, as captured from Plex 1.43.5.
+        for guid in ('com.plexapp.agents.thetvdb://354020?lang=de',
+                     'tvdb://354020',
+                     'com.plexapp.agents.hama://tvdb2-354020?lang=en'):
+            keys, looked, searched = self.match(
+                {'guid': guid, 'title': 'Something Else'})
+            self.assertEqual(keys, ['show-354020'], guid)
+            self.assertEqual((looked, searched), ([], []), guid)
+
+    def test_imdb_and_tmdb_guids_resolve_to_the_series(self):
+        for guid in ('imdb://tt0303461',
+                     'com.plexapp.agents.imdb://tt0303461?lang=en',
+                     'tmdb://1437',
+                     'com.plexapp.agents.themoviedb://1437?lang=en'):
+            keys, looked, searched = self.match(
+                {'guid': guid, 'title': 'Something Else'},
+                self.FIREFLY_REMOTE)
+            self.assertEqual(keys, ['show-78874'], guid)
+            self.assertEqual(searched, [], guid)
+
+    def test_movie_only_remote_result_is_ignored(self):
+        keys, looked, searched = self.match(
+            {'guid': 'tmdb://9999', 'title': 'Firefly'}, self.FIREFLY_REMOTE)
+        self.assertEqual(looked, ['9999'])
+        self.assertEqual(searched, ['Firefly'])
+        self.assertEqual(keys, [])
+
+    def test_tvdb_guid_beats_imdb_guid(self):
+        keys, looked, _ = self.match(
+            {'Guid': [{'id': 'imdb://tt0303461'}, {'id': 'tvdb://354020'}]},
+            self.FIREFLY_REMOTE)
+        self.assertEqual((keys, looked), (['show-354020'], []))
+
+    def test_folder_imdb_hint_skips_movie_rows(self):
+        keys, _, searched = self.match(
+            {'title': 'Firefly {tmdb-1437}'}, self.FIREFLY_REMOTE)
+        self.assertEqual((keys, searched), (['show-78874'], []))
+
+    def test_season_match_takes_legacy_parent_guid(self):
+        response = self.client.post('/tvdb/library/metadata/matches', json={
+            'type': 3, 'index': 1, 'includeChildren': 1,
+            'parentGuid': 'com.plexapp.agents.thetvdb://78874?lang=en'})
+        season = response.get_json()['MediaContainer']['Metadata'][0]
+        self.assertEqual(season['ratingKey'], 'season-78874-official-1')
+
+    SERIES_TR = {
+        ('78874', 'deu'): {'name': 'Firefly', 'overview': 'Deutsch'},
+        ('78874', 'eng'): {'name': 'Firefly', 'overview': 'English'},
+        ('354020', 'eng'): {'name': "Abby's", 'overview': 'Abby English'},
+    }
+    EPISODE_TR = {
+        ('10', 'deu'): {'name': 'Der Zugraub', 'overview': ''},
+        ('10', 'eng'): {'name': 'The Train Job', 'overview': 'Eng ep'},
+    }
+
+    def translated_get(self, path, headers=None):
+        """GET with translation stubs that log every language asked for."""
+        asked = []
+        saved = tvdb.series_translation, tvdb.episode_translation
+
+        def series_tr(sid, lang):
+            asked.append(('series', str(sid), lang))
+            return self.SERIES_TR.get((str(sid), lang))
+
+        def episode_tr(eid, lang):
+            asked.append(('episode', str(eid), lang))
+            return self.EPISODE_TR.get((str(eid), lang))
+        tvdb.series_translation, tvdb.episode_translation = \
+            series_tr, episode_tr
+        try:
+            response = self.client.get('/tvdb' + path, headers=headers or {})
+            self.assertEqual(response.status_code, 200, path)
+            items = response.get_json()['MediaContainer']['Metadata']
+        finally:
+            tvdb.series_translation, tvdb.episode_translation = saved
+        return items[0], asked
+
+    def test_library_language_picks_the_translation(self):
+        show, asked = self.translated_get(
+            '/library/metadata/show-78874?X-Plex-Language=de-DE')
+        self.assertEqual(show['summary'], 'Deutsch')
+        # A full German translation needs no English call.
+        self.assertEqual(asked, [('series', '78874', 'deu')])
+
+    def test_header_language_on_a_match(self):
+        # Plex sends the language as a header on a match POST.
+        saved = tvdb.series_translation
+        tvdb.series_translation = lambda sid, lang: \
+            self.SERIES_TR.get((str(sid), lang))
+        try:
+            show = self.client.post(
+                '/tvdb/library/metadata/matches',
+                json={'type': 2, 'guid': 'tvdb://78874'},
+                headers={'X-Plex-Language': 'de'}).get_json()
+        finally:
+            tvdb.series_translation = saved
+        self.assertEqual(show['MediaContainer']['Metadata'][0]['summary'],
+                         'Deutsch')
+
+    def test_no_language_is_english(self):
+        show, asked = self.translated_get('/library/metadata/show-78874')
+        self.assertEqual(show['summary'], 'English')
+        self.assertEqual(asked, [('series', '78874', 'eng')])
+
+    def test_missing_translation_falls_back_to_english(self):
+        show, asked = self.translated_get(
+            '/library/metadata/show-354020?X-Plex-Language=de')
+        self.assertEqual(show['summary'], 'Abby English')
+        self.assertEqual(asked, [('series', '354020', 'deu'),
+                                 ('series', '354020', 'eng')])
+
+    def test_episode_falls_back_per_field(self):
+        # German title, but the German overview is empty: English overview.
+        ep, _ = self.translated_get(
+            '/library/metadata/ep-10-official?X-Plex-Language=de')
+        self.assertEqual((ep['title'], ep['summary']),
+                         ('Der Zugraub', 'Eng ep'))
+
+    def test_override_beats_library_language(self):
+        from tvdb_provider import locale, series
+        self.assertIs(locale.config, series.config)
+        locale.config.language = 'eng'
+        try:
+            show, _ = self.translated_get(
+                '/library/metadata/show-78874?X-Plex-Language=de-DE')
+        finally:
+            locale.config.language = ''
+        self.assertEqual(show['summary'], 'English')
+
+    GERMAN = {
+        'official': [
+            {'id': 10, 'seasonNumber': 1, 'number': 1,
+             'name': 'Der Zugraub', 'overview': 'Ein Zug.'},
+            # TheTVDB's shape for a missing translation.
+            {'id': 20, 'seasonNumber': 1, 'number': 2,
+             'name': None, 'overview': ''},
+        ],
+        'dvd': [
+            {'id': 20, 'seasonNumber': 1, 'number': 1,
+             'name': 'Serenity DE', 'overview': ''},
+            {'id': 10, 'seasonNumber': 1, 'number': 2,
+             'name': 'Der Zugraub', 'overview': ''},
+        ],
+    }
+
+    def season_in(self, path, original=None, german=None, english=None):
+        """GET a season's children with translated lists stubbed. Returns
+        (episodes, languages fetched)."""
+        fetched = []
+        saved = tvdb.series_episodes, tvdb.series
+        base_episodes, base_series = saved
+
+        def episodes(sid, kind='default', lang=None, page=None):
+            if lang is None:
+                return base_episodes(sid, kind)
+            fetched.append((kind, lang))
+            source = {'deu': german or self.GERMAN, 'eng': english or {}}
+            return [dict(r) for r in source.get(lang, {}).get(kind, [])]
+
+        def series(sid):
+            record = base_series(sid)
+            return dict(record, originalLanguage=original) if record \
+                else record
+        tvdb.series_episodes, tvdb.series = episodes, series
+        try:
+            eps = self.get(path)
+        finally:
+            tvdb.series_episodes, tvdb.series = saved
+        return eps, fetched
+
+    def test_season_episode_titles_in_library_language(self):
+        eps, fetched = self.season_in(
+            '/library/metadata/season-78874-official-1/children'
+            '?X-Plex-Language=de-DE', original='eng')
+        # Untranslated episode 20 keeps its base title; numbers unchanged.
+        self.assertEqual([(e['index'], e['title']) for e in eps],
+                         [(1, 'Der Zugraub'), (2, 'Serenity')])
+        self.assertEqual(eps[0]['summary'], 'Ein Zug.')
+        # English is the original language, so no English pass.
+        self.assertEqual(fetched, [('official', 'deu')])
+
+    def test_dvd_order_reads_the_dvd_translation(self):
+        eps, fetched = self.season_in(
+            '/library/metadata/season-78874-dvd-1/children'
+            '?X-Plex-Language=de', original='eng')
+        self.assertEqual([e['title'] for e in eps],
+                         ['Serenity DE', 'Der Zugraub'])
+        self.assertEqual(fetched, [('dvd', 'deu')])
+
+    def test_english_library_on_english_show_costs_nothing(self):
+        eps, fetched = self.season_in(
+            '/library/metadata/season-78874-official-1/children',
+            original='eng')
+        self.assertEqual(fetched, [])
+        self.assertEqual(eps[0]['title'], 'The Train Job')
+
+    def test_untranslated_field_falls_to_english_pass(self):
+        # A Japanese show in a German library: German where TheTVDB has
+        # it, then English, then the original.
+        english = {'official': [
+            {'id': 10, 'name': 'Train Job EN', 'overview': 'EN 10'},
+            {'id': 20, 'name': 'Serenity EN', 'overview': 'EN 20'},
+        ]}
+        eps, fetched = self.season_in(
+            '/library/metadata/season-78874-official-1/children'
+            '?X-Plex-Language=de', original='jpn', english=english)
+        self.assertEqual([(e['title'], e.get('summary')) for e in eps],
+                         [('Der Zugraub', 'Ein Zug.'),
+                          ('Serenity EN', 'EN 20')])
+        self.assertEqual(fetched, [('official', 'deu'), ('official', 'eng')])
+
+    def test_translation_does_not_touch_the_cached_list(self):
+        before = [dict(r) for r in self.EPISODES['official']]
+        self.season_in('/library/metadata/season-78874-official-1/children'
+                       '?X-Plex-Language=de', original='eng')
+        self.assertEqual(self.EPISODES['official'], before)
+
+    def search_match(self, rows, headers=None):
+        saved = tvdb.search
+        tvdb.search = lambda query, *a, **k: rows
+        try:
+            response = self.client.post(
+                '/tvdb/library/metadata/matches', headers=headers or {},
+                json={'type': 2, 'title': 'Something', 'manual': 1})
+        finally:
+            tvdb.search = saved
+        return response.get_json()['MediaContainer']['Metadata']
+
+    SEARCH_ROWS = [
+        {'tvdb_id': '78874', 'name': 'Firefly', 'overview': 'English',
+         'translations': {'deu': 'Firefly DE', 'eng': 'Firefly'},
+         'overviews': {'deu': 'Deutsch', 'eng': 'English'}},
+        # Only an English translation: German library gets English.
+        {'tvdb_id': '354020', 'name': "Abby's", 'overview': 'Abby base',
+         'translations': {'eng': "Abby's"}, 'overviews': {'eng': 'Abby EN'}},
+        # No maps at all: the row's own fields.
+        {'tvdb_id': '500', 'name': 'Bare', 'overview': 'Bare overview'},
+    ]
+
+    def test_search_results_in_library_language(self):
+        items = self.search_match(self.SEARCH_ROWS,
+                                  {'X-Plex-Language': 'de-DE'})
+        self.assertEqual([(i['title'], i.get('summary')) for i in items],
+                         [('Firefly DE', 'Deutsch'), ("Abby's", 'Abby EN'),
+                          ('Bare', 'Bare overview')])
+
+    def test_search_results_english_by_default(self):
+        items = self.search_match(self.SEARCH_ROWS)
+        self.assertEqual([i['title'] for i in items],
+                         ['Firefly', "Abby's", 'Bare'])
+        self.assertEqual(items[1]['summary'], 'Abby EN')
+
+    def rated(self, ratings, country=None, original=None):
+        from flask import Flask
+        from tvdb_provider import series
+        record = {'contentRatings': ratings}
+        if original:
+            record['originalCountry'] = original
+        path = '/?X-Plex-Country=%s' % country if country else '/'
+        with Flask('rating-test').test_request_context(path):
+            return series.content_rating(record)
+
+    BREAKING_BAD = [{'name': '18', 'country': 'gbr'},
+                    {'name': 'TV-MA', 'country': 'usa'}]
+
+    def test_rating_for_library_country(self):
+        self.assertEqual(self.rated(self.BREAKING_BAD, 'GB', 'usa'), 'gb/18')
+        self.assertEqual(self.rated(self.BREAKING_BAD, 'US', 'usa'), 'TV-MA')
+
+    def test_rating_falls_back_to_home_country_then_us(self):
+        # 1.0 sent the first in the list, so US libraries got a bare 18.
+        self.assertEqual(self.rated(self.BREAKING_BAD), 'TV-MA')
+        self.assertEqual(self.rated(self.BREAKING_BAD, 'DE', 'usa'), 'TV-MA')
+        self.assertEqual(self.rated(self.BREAKING_BAD, 'DE', 'gbr'), 'gb/18')
+        self.assertEqual(
+            self.rated([{'name': '16', 'country': 'deu'}], 'FR'), 'de/16')
+        self.assertEqual(self.rated([{'name': 'X'}]), 'X')
+        self.assertIsNone(self.rated([]))
+
     def test_per_order_providers_are_gone(self):
         # v1.0.0 registered /aired, /dvd, /absolute and /alternate. 1.0.1
         # is one provider at /tvdb, and the old paths must not answer.
@@ -490,6 +878,89 @@ class EpisodeOrderTest(unittest.TestCase):
         eps = self.get('/library/metadata/season-78874-1/children')
         self.assertEqual([e['title'] for e in eps],
                          ['The Train Job', 'Serenity'])
+
+class LocaleTest(unittest.TestCase):
+    def setUp(self):
+        from flask import Flask
+        from tvdb_provider import locale
+        self.locale = locale
+        self.app = Flask('locale-test')
+        self.saved = locale.config.language
+        locale.config.language = ''
+
+    def tearDown(self):
+        self.locale.config.language = self.saved
+
+    def lang(self, path='/', headers=None):
+        with self.app.test_request_context(path, headers=headers or {}):
+            return self.locale.request_language()
+
+    def country(self, path='/', headers=None):
+        with self.app.test_request_context(path, headers=headers or {}):
+            return self.locale.request_country()
+
+    def test_tables_only_point_at_thetvdb_ids(self):
+        loc = self.locale
+        for tag, code in list(loc.LANGUAGES.items()) + \
+                list(loc.LANGUAGE_REGIONS.items()):
+            self.assertIn(code, loc.THETVDB_LANGUAGES, tag)
+        for tag, code in loc.COUNTRIES.items():
+            self.assertIn(code, loc.THETVDB_COUNTRIES, tag)
+
+    def test_every_thetvdb_id_is_reachable(self):
+        loc = self.locale
+        reached = set(loc.LANGUAGES.values()) | \
+            set(loc.LANGUAGE_REGIONS.values())
+        self.assertEqual(loc.THETVDB_LANGUAGES - reached, set())
+        self.assertEqual(loc.THETVDB_COUNTRIES - set(loc.COUNTRIES.values()),
+                         set())
+
+    def test_known_mappings(self):
+        # deu, not the bibliographic ger; nld, not dut.
+        cases = {'de': 'deu', 'de-DE': 'deu', 'DE_at': 'deu', 'en': 'eng',
+                 'nl': 'nld', 'fr-CA': 'fra', 'ja': 'jpn', 'nb': 'nor',
+                 'pt': 'por', 'pt-PT': 'por', 'pt-BR': 'pt',
+                 'zh': 'zho', 'zh-CN': 'zho', 'zh-TW': 'zhtw',
+                 'zh-Hant-HK': 'zhtw', 'zh-HK': 'yue', 'eng': 'eng',
+                 'xx': None, '': None, None: None}
+        for raw, code in cases.items():
+            self.assertEqual(self.locale.tvdb_language(raw), code, raw)
+        for raw, code in {'DE': 'deu', 'gb': 'gbr', 'US': 'usa',
+                          'XK': 'unk', 'usa': 'usa', 'ZZ': None}.items():
+            self.assertEqual(self.locale.tvdb_country(raw), code, raw)
+
+    def test_query_then_header_then_default(self):
+        self.assertEqual(self.lang('/?X-Plex-Language=de-DE'), 'deu')
+        self.assertEqual(self.lang(headers={'X-Plex-Language': 'fr'}), 'fra')
+        self.assertEqual(self.lang('/?X-Plex-Language=de',
+                                   {'X-Plex-Language': 'fr'}), 'deu')
+        self.assertEqual(self.lang(), 'eng')
+        self.assertEqual(self.lang('/?X-Plex-Language=xx'), 'eng')
+        self.assertEqual(self.country('/?X-Plex-Country=GB'), 'gbr')
+        self.assertEqual(self.country(headers={'X-Plex-Country': 'DE'}),
+                         'deu')
+        self.assertEqual(self.country(), 'usa')
+
+    def test_override_wins_over_plex(self):
+        self.locale.config.language = 'jpn'
+        self.assertEqual(self.lang('/?X-Plex-Language=de-DE'), 'jpn')
+        # Country is never overridden.
+        self.assertEqual(self.country('/?X-Plex-Country=DE'), 'deu')
+        # 1.0's TheTVDB codes keep their meaning: pt is Brazilian.
+        self.locale.config.language = 'pt'
+        self.assertEqual(self.lang(), 'pt')
+        self.locale.config.language = 'de'
+        self.assertEqual(self.lang(), 'deu')
+
+    def test_outside_a_request(self):
+        self.assertEqual(self.locale.request_language(), 'eng')
+        self.assertEqual(self.locale.request_country(), 'usa')
+
+    def test_requests_do_not_leak(self):
+        self.assertEqual(self.lang('/?X-Plex-Language=de'), 'deu')
+        self.assertEqual(self.lang('/?X-Plex-Language=fr'), 'fra')
+        self.assertEqual(self.lang(), 'eng')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

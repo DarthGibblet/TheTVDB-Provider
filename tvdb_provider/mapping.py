@@ -16,13 +16,13 @@ provider, carried over:
 """
 import re
 
+from . import locale
 from .config import config
 
 # Plex's own spellings, in the order they are preferred.
 TITLE_KEYS = ('title', 'name', 'showTitle', 'parentTitle')
 FILE_KEYS = ('filename', 'file', 'path', 'originalFilename')
 YEAR_KEYS = ('year', 'releaseYear', 'originallyAvailableAt')
-GUID_KEYS = ('guid', 'guids')
 
 # {tvdb-121361} in a folder or file name, and the bare tvdb-121361 form
 # Plex itself writes into the Fix Match field.
@@ -115,21 +115,77 @@ def extract_remote_id(text):
     return None
 
 
-def guid_tvdb_id(hints, identifier):
-    """A series id out of an explicit guid hint, if it is one of ours."""
-    raw = hint(hints, GUID_KEYS)
-    candidates = raw if isinstance(raw, (list, tuple)) else [raw]
-    for item in candidates:
-        value = text_of(item.get('id') if hasattr(item, 'get') else item)
-        if value.startswith(identifier + '://'):
-            tail = value.rsplit('/', 1)[-1]
-            # show-121361 / season-121361-3 / ep-9123456
-            digits = re.findall(r'\d+', tail)
-            if digits:
-                return digits[0]
-        found = extract_tvdb_id(value)
+# GUIDs other agents leave on an item. Plex sends the library's previous
+# agent GUID in the match request's guid field (seen from the built-in
+# TheTVDB agent as com.plexapp.agents.thetvdb://354020?lang=de), so a show
+# switched over to this provider can be matched by id instead of by title.
+# plex:// GUIDs are never sent, and carry no outside id anyway.
+_TVDB_GUID_RE = re.compile(
+    r'^(?:com\.plexapp\.agents\.thetvdb|tvdb)://(\d+)', re.I)
+# HAMA writes tvdb-, and tvdb2- to tvdb4- for its alternate numbering
+# modes; the series id is the same in all of them.
+_HAMA_GUID_RE = re.compile(
+    r'^com\.plexapp\.agents\.hama://tvdb[2-4]?-(\d+)', re.I)
+_IMDB_GUID_RE = re.compile(
+    r'^(?:com\.plexapp\.agents\.imdb|imdb)://(tt\d+)', re.I)
+_TMDB_GUID_RE = re.compile(
+    r'^(?:com\.plexapp\.agents\.themoviedb|tmdb)://(\d+)', re.I)
+_OWN_SERIES_TAIL_RE = re.compile(r'^(?:show|season)-(\d+)')
+
+
+def parse_guid(value, identifier):
+    """(kind, id) for a GUID this provider can use, else None.
+
+    kind is 'own' (one of our show or season GUIDs), 'tvdb', 'imdb' or
+    'tmdb'. Our own episode GUIDs carry an episode id, not a series id,
+    so they return None here.
+    """
+    value = text_of(value).strip()
+    if not value:
+        return None
+    if identifier and value.startswith(identifier + '://'):
+        tail = value.split('?', 1)[0].rstrip('/').rsplit('/', 1)[-1]
+        found = _OWN_SERIES_TAIL_RE.match(tail)
+        return ('own', found.group(1)) if found else None
+    for kind, pattern in (('tvdb', _TVDB_GUID_RE), ('tvdb', _HAMA_GUID_RE),
+                          ('imdb', _IMDB_GUID_RE), ('tmdb', _TMDB_GUID_RE)):
+        found = pattern.match(value)
         if found:
-            return found
+            return (kind, found.group(1))
+    return None
+
+
+def hint_guids(hints):
+    """Every GUID string in a match request, in the order sent.
+
+    Plex has only been seen sending a single guid string. The list forms
+    (guids, Guid, and {"id": ...} entries) are read in case that changes.
+    """
+    if not hasattr(hints, 'get'):
+        return []
+    out = []
+    for key in ('guid', 'guids', 'Guid'):
+        raw = hints.get(key)
+        items = raw if isinstance(raw, (list, tuple)) else [raw]
+        for item in items:
+            value = text_of(item.get('id') if hasattr(item, 'get') else item)
+            value = value.strip()
+            if value and value not in out:
+                out.append(value)
+    return out
+
+
+def guid_tvdb_id(hints, identifier):
+    """A series id from an own or TheTVDB GUID in the hints, else None."""
+    for value in hint_guids(hints):
+        parsed = parse_guid(value, identifier)
+        if parsed and parsed[0] in ('own', 'tvdb'):
+            return parsed[1]
+        # A bare tvdb-78874 with no scheme, which the old code accepted.
+        if '://' not in value:
+            found = extract_tvdb_id(value)
+            if found:
+                return found
     return None
 
 
@@ -234,8 +290,7 @@ def images_for(record, title=''):
     with no art at all, in which case the best available is kept. A show
     with only Japanese posters should still have a poster.
     """
-    prefer = [config.language] + [l for l in config.language_fallbacks
-                                  if l != config.language]
+    prefer = locale.request_languages()
     wrong = len(prefer) + 1
     cand = []
     seen = set()
@@ -301,6 +356,42 @@ def translated(record, translations, field):
             return value
     value = record.get(field) if hasattr(record, 'get') else None
     return text_of(value)
+
+
+def in_language(by_language, languages, default=''):
+    """The first non-empty value of a {language: text} map, else default.
+
+    Search rows carry their names and overviews this way, in
+    `translations` and `overviews`.
+    """
+    if isinstance(by_language, dict):
+        for lang in languages:
+            value = by_language.get(lang)
+            if isinstance(value, str) and value.strip():
+                return value
+    return default
+
+
+def merged_translation(fetch, ident, languages):
+    """name and overview from the first language that has each, else None.
+
+    A show with a German title but no German overview gets the English
+    overview rather than the base record's, which is in the original
+    language: Japanese for an anime, say. Stops fetching once both fields
+    are found, so a fully translated show costs one call.
+    """
+    merged = {}
+    for lang in languages:
+        found = fetch(ident, lang)
+        if isinstance(found, dict):
+            for field in ('name', 'overview'):
+                value = found.get(field)
+                if not merged.get(field) and isinstance(value, str) and \
+                        value.strip():
+                    merged[field] = value
+        if merged.get('name') and merged.get('overview'):
+            break
+    return merged or None
 
 
 def people_from(record):

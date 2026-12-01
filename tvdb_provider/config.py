@@ -98,7 +98,7 @@ class Config(object):
     # --- provider identity ---
     identifier = _str('TVDB_IDENTIFIER', 'tv.plex.agents.custom.tvdb')
     title = _str('TVDB_TITLE', 'TheTVDB')
-    version = _str('TVDB_VERSION', '1.0.1')
+    version = _str('TVDB_VERSION', '1.1.0')
 
     # --- ordering ---
     # Each show lists its orders to Plex and Plex picks one per show, so
@@ -112,7 +112,9 @@ class Config(object):
     full_orders_only = _bool('TVDB_FULL_ORDERS_ONLY', False)
 
     # --- matching ---
-    language = _str('TVDB_LANGUAGE', 'eng')
+    # Unset: each library's own language, as Plex sends it. Set: a global
+    # override for every library.
+    language = _str('TVDB_LANGUAGE', '')
     # Fall back to these in order when the requested language has no
     # translation for a field.
     language_fallbacks = _csv('TVDB_LANGUAGE_FALLBACKS', ('eng',))
