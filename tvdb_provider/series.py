@@ -258,13 +258,20 @@ def translate_episodes(series_id, order, rows):
     order, with name null and overview "" where there is no translation.
     Each field is taken from the first language that has it, else left as
     the base list has it. Numbers, ids and dates always come from the base
-    list. A language that is the show's original language is skipped: the
-    base list is already in it. Returns copies; the cached rows are shared.
+    list, which is in the show's original language. So the languages are
+    tried only up to the original one: from there on the base list is the
+    answer, and a Japanese library keeps an anime's Japanese titles rather
+    than taking the English fallback. Returns copies; the cached rows are
+    shared.
     """
     base = tvdb.series(series_id)
     original = base.get('originalLanguage') if isinstance(base, dict) \
         else None
-    wanted = [lang for lang in locale.request_languages() if lang != original]
+    wanted = []
+    for lang in locale.request_languages():
+        if lang == original:
+            break
+        wanted.append(lang)
     if not wanted:
         return rows
     ids = [row.get('id') for row in rows if isinstance(row, dict)]

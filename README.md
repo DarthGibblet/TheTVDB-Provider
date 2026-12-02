@@ -104,7 +104,7 @@ To update: `docker compose pull && docker compose up -d`
 ```yaml
 services:
   tvdb-provider:
-    image: ghcr.io/o51r15/tvdb-provider:latest   # or pin a version, e.g. :1.1.0
+    image: ghcr.io/o51r15/tvdb-provider:latest   # or pin a version, e.g. :1.1.1
     container_name: tvdb-provider
     restart: unless-stopped
     ports:
@@ -179,9 +179,11 @@ Some of how Plex talks to providers isn't documented, and I found most of it by 
 |---|---|---|
 | `ghcr.io/o51r15/tvdb-provider:dev` | On every push to `main` | Yes, follows the latest commit |
 | `ghcr.io/o51r15/tvdb-provider:latest` | On tagged releases | Yes, follows the newest release |
-| `ghcr.io/o51r15/tvdb-provider:1.1.0` | For that release | No. Pin to this |
+| `ghcr.io/o51r15/tvdb-provider:1.1.1` | For that release | No. Pin to this |
 
-Image tags have no `v` in front, even though git tags do: `git tag v1.1.0` builds `:1.1.0`. `:dev` is where changes land first and can break.
+Image tags have no `v` in front, even though git tags do: `git tag v1.1.1` builds `:1.1.1`. `:dev` is where changes land first and can break.
+
+Every tag is built for `linux/amd64` and `linux/arm64` (from 1.1.1 on), so the same image name works on an x86 server, a Raspberry Pi 4 or 5, an Apple silicon Mac, or an ARM NAS. Docker picks the right one.
 
 ## Tests
 

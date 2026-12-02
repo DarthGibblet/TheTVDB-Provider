@@ -798,6 +798,20 @@ class EpisodeOrderTest(unittest.TestCase):
                           ('Serenity EN', 'EN 20')])
         self.assertEqual(fetched, [('official', 'deu'), ('official', 'eng')])
 
+    def test_original_language_library_keeps_the_base_list(self):
+        # A Japanese library on a Japanese show: the base list is already
+        # Japanese, so the English fallback must not replace it.
+        english = {'official': [
+            {'id': 10, 'name': 'Train Job EN', 'overview': 'EN 10'},
+            {'id': 20, 'name': 'Serenity EN', 'overview': 'EN 20'},
+        ]}
+        eps, fetched = self.season_in(
+            '/library/metadata/season-78874-official-1/children'
+            '?X-Plex-Language=ja', original='jpn', english=english)
+        self.assertEqual(fetched, [])
+        self.assertEqual([e['title'] for e in eps],
+                         ['The Train Job', 'Serenity'])
+
     def test_translation_does_not_touch_the_cached_list(self):
         before = [dict(r) for r in self.EPISODES['official']]
         self.season_in('/library/metadata/season-78874-official-1/children'
