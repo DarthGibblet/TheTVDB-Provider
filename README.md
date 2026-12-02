@@ -4,7 +4,7 @@
 
 **A Plex metadata provider for TheTVDB, including its DVD, absolute and other episode orders.**
 
-Plex stops using TheTVDB on 3 December 2026. This brings it back as a custom metadata provider (PMS 1.43.0 and later), using your own TheTVDB API key.
+From 3 December 2026, Plex no longer uses TheTVDB. This brings it back as a custom metadata provider (PMS 1.43.0 and later), using your own TheTVDB API key.
 
 [![GitHub last commit](https://img.shields.io/github/last-commit/o51r15/TheTVDB-Provider)](https://github.com/o51r15/TheTVDB-Provider)
 [![Build](https://img.shields.io/github/actions/workflow/status/o51r15/TheTVDB-Provider/build.yml?label=build)](https://github.com/o51r15/TheTVDB-Provider/actions)
@@ -19,7 +19,7 @@ Plex stops using TheTVDB on 3 December 2026. This brings it back as a custom met
 
 ## Why
 
-After 3 December, Plex's built-in TheTVDB agent stops working and shows that use it stop getting new episodes. Most libraries won't notice, since aired order is also available from TMDB. DVD and absolute order are different. In Plex they only ever came from TheTVDB, and Plex hasn't said when its TMDB replacement (episode groups) will ship or whether it will cover the same orders. Anime and DVD-order collections are the libraries that lose out.
+From 3 December, Plex's built-in TheTVDB agent no longer works, and shows that use it stop getting new episodes. Most libraries won't notice, since aired order is also available from TMDB. DVD and absolute order are different. In Plex they only ever came from TheTVDB, and Plex hasn't said when its TMDB replacement (episode groups) will ship or whether it will cover the same orders. Anime and DVD-order collections are the libraries that lose out.
 
 TheTVDB's API isn't going away. Plex's licence to it is. With your own key the data is still there, and this provider serves it to Plex.
 
@@ -47,31 +47,13 @@ The menu for each show only lists the orders that have episodes. TheTVDB sometim
 - Age ratings for the library's certification country, so a UK library gets the UK rating for a show and a US library the US one
 - Posters ranked by the library's language first, then by TheTVDB's community score. Textless art is preferred over the wrong language
 - Season posters matched to the order you picked
-- Anything TheTVDB hasn't translated falls back to English before the original language, so an untranslated anime in a German library comes through in English rather than romaji
+- Anything TheTVDB hasn't translated falls back to English before the original language, so an untranslated anime in a German library comes through in English rather than romaji. A library set to the show's own language gets the original
 - Switching a library over from Plex's built-in TheTVDB agent keeps every show on the same series. Plex passes along the old agent's id and the provider matches on it instead of searching by title. IMDb and TMDB ids from other agents work the same way
 - `{tvdb-121361}` in a folder name pins a show that keeps matching wrong. `{imdb-tt…}` and `{tmdb-…}` work too, which helps with Sonarr folders that don't carry a TVDB id
 - Caching in tiers: an hour for most things, a day for episode lists, a week for reference data
 - When TheTVDB is down or your key fails, Plex gets a 503 rather than an empty answer. Plex trusts an empty answer and quietly switches the library back to its built-in agent
 - A self-test endpoint that walks through login, search, episodes and the mapped output, and tells you which step broke
 - Docker images on GHCR, non-root, with a healthcheck
-
-## Upgrading to 1.1.0
-
-1.1.0 changes what `TVDB_LANGUAGE` means. It used to be the language for everything, defaulting to English. Now each library uses the language set in its own Plex settings, and `TVDB_LANGUAGE` is an override: if it's set, every library gets that language no matter what Plex asks for.
-
-So if you set `TVDB_LANGUAGE` before only because there was no other way to get your language, take it out of your `.env` and let Plex decide. If you left it alone, nothing changes for an English library.
-
-Age ratings change too. 1.0.x sent whichever rating TheTVDB listed first, which for some shows was another country's. A US library could get a UK "18" where it should have had TV-MA. Ratings now follow the library's certification country, so expect some to change on the next Refresh Metadata.
-
-## Upgrading from 1.0.0
-
-1.0.0 got this part wrong. We believed a provider couldn't add anything to Plex's Episode ordering menu, so 1.0.0 registered one provider per order (`/aired`, `/dvd`, `/absolute`, `/alternate`) and you picked the order by picking the agent. Plex's provider docs describe exactly the per-show menu we said wasn't possible, and we missed it.
-
-1.0.1 replaces all of those with a single provider at `/tvdb`. `TVDB_ORDER_PROVIDERS` and `TVDB_ORDER_OVERRIDES` are gone too, since the order is now set per show in Plex.
-
-The new provider has a new identifier, so Plex treats it as a different agent and shows need to match again. I'd try it on a small test library before moving a big one.
-
-If you'd rather keep the 1.0.0 behaviour, pin the image to `ghcr.io/o51r15/tvdb-provider:1.0.0`.
 
 ## Quick start
 
@@ -87,15 +69,14 @@ curl -o ~/tvdb-provider/docker-compose.yml \
 cd ~/tvdb-provider
 echo 'TVDB_API_KEY=your-key-here' > .env
 echo 'TVDB_PIN=' >> .env            # your subscriber PIN, if your key needs one
-echo 'TZ=America/New_York' >> .env
 
-# 3. Start it
+# 3. Set TZ in docker-compose.yml to your time zone, then start it
 docker compose up -d
 ```
 
 Check it: **http://your-server:8081/tvdb** should return a `MediaProvider` document. **http://your-server:8081/orders** makes an authenticated call to TheTVDB, so if it answers, your key and PIN work.
 
-To update: `docker compose pull && docker compose up -d`
+To update: `docker compose pull && docker compose up -d`. If you're coming from an older release, check [Upgrading](#upgrading).
 
 > **Keep it on your LAN.** Plex sends custom providers unauthenticated requests. Plex itself says that's fine for local hosting and advises against a public provider for now.
 
@@ -110,7 +91,7 @@ services:
     ports:
       - "8081:8081"        # 8081 so it can sit next to another provider on 8080
     environment:
-      - TZ=America/New_York
+      - TZ=America/New_York  # your time zone
     env_file:
       - .env
 ```
@@ -161,6 +142,26 @@ Everything is an environment variable. The provider API has no settings page in 
 
 The rest are on the **[Configuration](https://github.com/o51r15/TheTVDB-Provider/wiki/Configuration)** wiki page.
 
+## Upgrading
+
+`docker compose pull && docker compose up -d` gets the newest release. Most releases need nothing else. These ones do:
+
+### 1.1.1
+
+Nothing to change. Images are now built for ARM as well, and a library set to a show's original language (Japanese for an anime, say) keeps the original episode titles in season lists. If you have a library like that, run Refresh Metadata on it.
+
+### 1.1.0
+
+`TVDB_LANGUAGE` changed meaning. It used to be the language for everything, defaulting to English. Now each library uses the language set in its own Plex settings (**Edit Library → General**), and `TVDB_LANGUAGE` is an override: if it's set, every library gets that language no matter what Plex asks for. If you set it only because there was no other way to get your language, take it out of your `.env` and let Plex decide. If you left it alone, nothing changes for an English library.
+
+Age ratings change too. 1.0.x sent whichever rating TheTVDB listed first, which for some shows was another country's, so a US library could get a UK "18" where it should have had TV-MA. Ratings now follow the library's certification country, so expect some to change on the next Refresh Metadata.
+
+### From 1.0.0
+
+1.0.0 registered one provider per order (`/aired`, `/dvd`, `/absolute`, `/alternate`), and you picked the order by picking the agent. That was a mistake: I believed a provider couldn't add anything to Plex's Episode ordering menu, and Plex's provider docs describe exactly that menu. 1.0.1 replaced them with a single provider at `/tvdb`, and dropped `TVDB_ORDER_PROVIDERS` and `TVDB_ORDER_OVERRIDES`, since the order is now set per show in Plex.
+
+The new provider has a new identifier, so Plex treats it as a different agent and shows need to match again. Try it on a small test library before moving a big one. To keep the 1.0.0 behaviour, pin the image to `ghcr.io/o51r15/tvdb-provider:1.0.0`.
+
 ## Endpoints
 
 The provider lives at `/tvdb`: the `MediaProvider` manifest at the root, `POST /library/metadata/matches`, and `/library/metadata/<ratingKey>` with `/children`, `/grandchildren`, `/images` and `/extras`. There's also `/tvdb/selftest?q=<show>`, plus `/health` (cache counters, nothing secret) and `/orders` (TheTVDB's season types) at the top level.
@@ -191,7 +192,7 @@ Every tag is built for `linux/amd64` and `linux/arm64` (from 1.1.1 on), so the s
 python3 tests/test_provider.py
 ```
 
-70 tests. TheTVDB is stubbed, so no key is needed. Most were written for a bug that actually happened: the config fallbacks, the many names Plex uses for the same hint, id hints and GUIDs from other agents, artwork language ranking, the cache, and how episode orders are listed, requested and carried in keys. The language and country tests check every code in the lookup tables against TheTVDB's own list, so a wrong code fails the build.
+TheTVDB is stubbed, so no key is needed. Most of the tests were written for a bug that actually happened: the config fallbacks, the many names Plex uses for the same hint, id hints and GUIDs from other agents, artwork language ranking, the cache, and how episode orders are listed, requested and carried in keys. The language and country tests check every code in the lookup tables against TheTVDB's own list, so a wrong code fails the build.
 
 ## Documentation
 
@@ -205,7 +206,7 @@ python3 tests/test_provider.py
 
 - **Plex Media Server 1.43.0 or later.** Custom metadata providers don't exist before that
 - **A TheTVDB v4 API key** from [thetvdb.com/api-information](https://www.thetvdb.com/api-information). Keys are issued per project, not per user. A user-supported key also needs each user's subscriber PIN. A licensed key doesn't. If your key requires payment you'll be invoiced, and it expires after 7 days unpaid
-- **Docker**, or **Python 3.9+** to run from source
+- **Docker** on x86-64 or ARM64 (a Raspberry Pi 4 or 5 works), or **Python 3.9+** to run from source
 - Plex has to be able to reach the service over the network
 
 ## Tech stack
