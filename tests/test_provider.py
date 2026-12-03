@@ -382,6 +382,21 @@ class ImageTest(unittest.TestCase):
             self.assertEqual(roles[n]['role'], 'R%d' % n)
             self.assertEqual(roles[n]['thumb'], "http://x/characterImage.jpg")
 
+    def test_person_setting_ignores_surrounding_spaces(self):
+        cast = [{'personName': 'P', 'name': 'R', 'peopleType': 'Actor',
+                 'image': 'http://x/characterImage.jpg',
+                 'personImgURL': 'http://x/personImage.jpg'}]
+        os.environ['TVDB_CAST_IMAGE_TYPE'] = ' person '
+        try:
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+            roles = mapping.people_from({'characters': cast})
+        finally:
+            os.environ.pop('TVDB_CAST_IMAGE_TYPE', None)
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+        self.assertEqual(roles[0]['thumb'], 'http://x/personImage.jpg')
+
     def test_return_character_image_if_no_person_image(self):
         cast = [{'personName': 'P%d' % n,
                  'name': 'R%d' % n,

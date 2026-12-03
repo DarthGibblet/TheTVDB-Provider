@@ -47,6 +47,7 @@ The menu for each show only lists the orders that have episodes. TheTVDB sometim
 - Age ratings for the library's certification country, so a UK library gets the UK rating for a show and a US library the US one
 - Posters ranked by the library's language first, then by TheTVDB's community score. Textless art is preferred over the wrong language
 - Season posters matched to the order you picked
+- Cast thumbnails from TheTVDB's character images, or the actors' own photos with `TVDB_CAST_IMAGE_TYPE=person`, the way Plex's built-in TheTVDB agent showed them
 - Anything TheTVDB hasn't translated falls back to English before the original language, so an untranslated anime in a German library comes through in English rather than romaji. A library set to the show's own language gets the original
 - Switching a library over from Plex's built-in TheTVDB agent keeps every show on the same series. Plex passes along the old agent's id and the provider matches on it instead of searching by title. IMDb and TMDB ids from other agents work the same way
 - `{tvdb-121361}` in a folder name pins a show that keeps matching wrong. `{imdb-tt…}` and `{tmdb-…}` work too, which helps with Sonarr folders that don't carry a TVDB id
@@ -138,6 +139,7 @@ Everything is an environment variable. The provider API has no settings page in 
 | `TVDB_ORDER_FALLBACK` | `true` | If a show has no aired-order episodes, serve its default order instead of nothing |
 | `TVDB_FULL_ORDERS_ONLY` | `false` | `true` only lists an order (DVD, absolute and so on) if it has every released episode. With `false`, partial orders are listed too, and episodes they're missing lose their metadata when picked |
 | `TVDB_EPISODE_CACHE_TTL` | `86400` | Episode lists are the slowest call and rarely change |
+| `TVDB_CAST_IMAGE_TYPE` | `character` | Cast thumbnails: `character` shows TheTVDB's character image, `person` the actor's own photo (falling back to the character image). From 1.2.0 |
 | `TVDB_MATCH_BY_ID_HINT` | `true` | Use `{tvdb-…}`, `{imdb-…}` and `{tmdb-…}` from folder and file names, and ids passed on from a library's previous agent |
 
 The rest are on the **[Configuration](https://github.com/o51r15/TheTVDB-Provider/wiki/Configuration)** wiki page.
