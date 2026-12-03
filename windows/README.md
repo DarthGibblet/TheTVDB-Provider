@@ -1,11 +1,18 @@
-# Windows build (proof of concept)
+# Windows
 
 `tvdb-provider.exe` is the same provider as the Docker image, in one file,
-served by waitress instead of gunicorn.
+served by waitress instead of gunicorn. Each release from 1.2.0 on has it
+attached as `tvdb-provider-<version>-windows.exe`.
+
+It isn't code-signed yet, so Windows SmartScreen warns on first run
+(**More info → Run anyway**), and some antivirus tools are wary of one-file
+Python exes.
 
 ## Running it
 
-1. Put `tvdb-provider.exe` in a folder of its own.
+1. Download the exe from the
+   [latest release](https://github.com/o51r15/TheTVDB-Provider/releases/latest)
+   and put it in a folder of its own. It can keep its versioned name.
 2. Run it once. It writes `tvdb-provider.env` next to itself and stops.
 3. Put your `TVDB_API_KEY` (and `TVDB_PIN`, if your key needs one) in that
    file. Every other setting from the Docker `.env` works here too.

@@ -54,7 +54,7 @@ The menu for each show only lists the orders that have episodes. TheTVDB sometim
 - Caching in tiers: an hour for most things, a day for episode lists, a week for reference data
 - When TheTVDB is down or your key fails, Plex gets a 503 rather than an empty answer. Plex trusts an empty answer and quietly switches the library back to its built-in agent
 - A self-test endpoint that walks through login, search, episodes and the mapped output, and tells you which step broke
-- Docker images on GHCR, non-root, with a healthcheck
+- Docker images on GHCR, non-root, with a healthcheck, and a single-file Windows exe on each release
 
 ## Quick start
 
@@ -96,6 +96,10 @@ services:
     env_file:
       - .env
 ```
+
+### Windows
+
+No Docker? Each release from 1.2.0 on has a single-file `tvdb-provider-<version>-windows.exe` attached. Run it once to create its settings file, put your key in it, and run it again. **[windows/README.md](windows/README.md)** has the details.
 
 ### From source
 
@@ -212,7 +216,7 @@ TheTVDB is stubbed, so no key is needed. Most of the tests were written for a bu
 
 - **Plex Media Server 1.43.0 or later.** Custom metadata providers don't exist before that
 - **A TheTVDB v4 API key** from [thetvdb.com/api-information](https://www.thetvdb.com/api-information). Keys are issued per project, not per user. A user-supported key also needs each user's subscriber PIN. A licensed key doesn't. If your key requires payment you'll be invoiced, and it expires after 7 days unpaid
-- **Docker** on x86-64 or ARM64 (a Raspberry Pi 4 or 5 works), or **Python 3.9+** to run from source
+- **Docker** on x86-64 or ARM64 (a Raspberry Pi 4 or 5 works), **Windows 10 or 11** for the exe, or **Python 3.9+** to run from source
 - Plex has to be able to reach the service over the network
 
 ## Tech stack
