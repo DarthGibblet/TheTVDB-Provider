@@ -16,6 +16,7 @@ Two things here differ from the ThePornDB provider and are worth knowing:
   not configured here.
 """
 import os
+import re
 import sys
 
 
@@ -67,12 +68,46 @@ def _csv(name, default=()):
     return [part.strip() for part in raw.split(',') if part.strip()]
 
 
+V4_KEY = re.compile(r'^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+_BARE_HEX = re.compile(r'^[0-9a-fA-F]{32}$')
+
+
+def normalise_api_key(raw):
+    """-> (key, note). A v4 key is a dashed 36-character id.
+
+    Keys get pasted with surrounding spaces or quotes, or with the dashes
+    lost, and TheTVDB rejects every one of those as a plain 401. The
+    32-character form is the same key, so the dashes go back in. The note
+    says what was changed, for the startup log; it never contains the key.
+    """
+    key = (raw or '').strip()
+    note = None
+    if len(key) >= 2 and key[0] == key[-1] and key[0] in '"\'':
+        key = key[1:-1].strip()
+        note = 'removed quotes around TVDB_API_KEY'
+    if _BARE_HEX.match(key):
+        key = '-'.join((key[:8], key[8:12], key[12:16], key[16:20], key[20:]))
+        note = 'TVDB_API_KEY had no dashes; added them'
+    return key, note
+
+
+def api_key_problem(key):
+    """Why the key can't be a v4 key, or None if it looks like one."""
+    if not key:
+        return 'TVDB_API_KEY is not set'
+    if V4_KEY.match(key):
+        return None
+    return ('TVDB_API_KEY does not look like a TheTVDB v4 key: expected 36 '
+            'characters like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx, got %d. '
+            'Old v3 keys do not work with v4' % len(key))
+
+
 class Config(object):
     # --- upstream ---
     # Trailing slash matters: the official client builds every path by
     # concatenation onto this base.
     api_base = _str('TVDB_API_BASE', 'https://api4.thetvdb.com/v4')
-    api_key = _str('TVDB_API_KEY')
+    api_key, api_key_note = normalise_api_key(_str('TVDB_API_KEY'))
     # Each end user's own $12/year subscriber PIN. Blank is valid only for
     # a negotiated commercial-licence key.
     pin = _str('TVDB_PIN')
@@ -98,7 +133,7 @@ class Config(object):
     # --- provider identity ---
     identifier = _str('TVDB_IDENTIFIER', 'tv.plex.agents.custom.tvdb')
     title = _str('TVDB_TITLE', 'TheTVDB')
-    version = _str('TVDB_VERSION', '1.1.1')
+    version = _str('TVDB_VERSION', '1.2.0')
 
     # --- ordering ---
     # Each show lists its orders to Plex and Plex picks one per show, so

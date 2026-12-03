@@ -32,7 +32,7 @@ import time
 import requests
 
 from .cache_core import Cache, MISSING, NEGATIVE
-from .config import config
+from .config import api_key_problem, config
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,11 @@ def cache_clear():
 
 # ---------------------------------------------------------------------- auth
 
+# Why the last login failed: 'rejected' (TheTVDB said no to the key) or
+# 'unreachable' (no usable answer at all), so startup can say which.
+last_login_failure = {'kind': None}
+
+
 def login(force=False):
     """Return a bearer token, logging in if needed.
 
@@ -96,17 +101,32 @@ def login(force=False):
                 timeout=config.timeout)
         except requests.RequestException as exc:
             log.error('login failed: %s', exc)
+            last_login_failure['kind'] = 'unreachable'
+            return None
+
+        if resp.status_code >= 500:
+            log.error('login failed: TheTVDB answered HTTP %s',
+                      resp.status_code)
+            last_login_failure['kind'] = 'unreachable'
             return None
 
         if resp.status_code != 200:
+            last_login_failure['kind'] = 'rejected'
             # 401 here means the key or the PIN is wrong, which retrying
             # does not fix. Say which: they are supplied separately and
             # the difference is not visible in a bare 401.
-            log.error('login rejected (HTTP %s): check TVDB_API_KEY%s',
-                      resp.status_code,
-                      ' and TVDB_PIN' if config.pin else
-                      ' (TVDB_PIN is unset; a user-supported project key'
-                      ' needs a subscriber PIN)')
+            # A key in the wrong shape is the likelier cause, so it is
+            # named first; the PIN hint only applies to a well-formed key.
+            problem = api_key_problem(config.api_key)
+            if problem:
+                log.error('login rejected (HTTP %s): %s',
+                          resp.status_code, problem)
+            else:
+                log.error('login rejected (HTTP %s): check TVDB_API_KEY%s',
+                          resp.status_code,
+                          ' and TVDB_PIN' if config.pin else
+                          ' (TVDB_PIN is unset; a user-supported project'
+                          ' key needs a subscriber PIN)')
             return None
 
         try:
@@ -121,6 +141,7 @@ def login(force=False):
 
         _token['value'] = token
         _token['at'] = time.time()
+        last_login_failure['kind'] = None
         log.info('authenticated to TheTVDB')
         return token
 

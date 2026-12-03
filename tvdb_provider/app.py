@@ -15,7 +15,7 @@ import logging
 
 from flask import Flask, jsonify
 
-from .config import config
+from .config import api_key_problem, config
 from . import series, tvdb
 
 log = logging.getLogger(__name__)
@@ -88,11 +88,19 @@ def create_app():
     # that TVDB_PIN is unset is misleading on a licensed key, which works
     # without one; and a key that is wrong is better discovered at boot
     # than on the first library scan.
+    if config.api_key_note:
+        log.info(config.api_key_note)
     if not config.api_key:
         log.warning('TVDB_API_KEY is not set - upstream requests will fail')
     elif tvdb.login():
         log.info('TheTVDB credentials accepted (PIN %s)',
                  'supplied' if config.pin else 'not needed')
+    elif tvdb.last_login_failure['kind'] == 'unreachable':
+        log.error('Could not reach TheTVDB to check the API key. It will be '
+                  'tried again on the first request')
+    elif api_key_problem(config.api_key):
+        log.error('TheTVDB rejected the API key. %s',
+                  api_key_problem(config.api_key))
     elif not config.pin:
         log.error('TheTVDB rejected the API key and no TVDB_PIN is set - a '
                   'user-supported project key needs each subscriber PIN')

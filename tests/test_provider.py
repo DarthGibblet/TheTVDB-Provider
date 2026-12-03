@@ -59,6 +59,35 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.config.timeout, 30)
         reload_config(TVDB_TIMEOUT=None)
 
+    def test_api_key_without_dashes_gets_them_back(self):
+        # A key pasted without its dashes is the same key, but TheTVDB
+        # answers it with a bare 401 that reads like a missing PIN.
+        key = '0123abcd-4567-89ef-0123-456789abcdef'
+        for raw in (key, key.replace('-', ''), '  %s  ' % key,
+                    '"%s"' % key, "'%s'" % key.replace('-', '')):
+            norm, _ = config_mod.normalise_api_key(raw)
+            self.assertEqual(norm, key, raw)
+        self.assertIsNone(config_mod.normalise_api_key(key)[1])
+        note = config_mod.normalise_api_key(key.replace('-', ''))[1]
+        self.assertIn('dashes', note)
+        self.assertNotIn(key.replace('-', ''), note)
+
+    def test_api_key_problem_names_the_shape_not_the_key(self):
+        self.assertIsNone(config_mod.api_key_problem(
+            '0123abcd-4567-89ef-0123-456789abcdef'))
+        self.assertIn('not set', config_mod.api_key_problem(''))
+        problem = config_mod.api_key_problem('1D62F2F90030C444')
+        self.assertIn('36 characters', problem)
+        self.assertIn('got 16', problem)
+        self.assertNotIn('1D62F2F90030C444', problem)
+
+    def test_config_normalises_the_key_it_reads(self):
+        cfg = reload_config(
+            TVDB_API_KEY='0123abcd456789ef0123456789abcdef')
+        self.assertEqual(cfg.config.api_key,
+                         '0123abcd-4567-89ef-0123-456789abcdef')
+        reload_config()  # back to the environment the other tests run in
+
 
 
 class CoercionTest(unittest.TestCase):
