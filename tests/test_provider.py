@@ -284,27 +284,95 @@ class ImageTest(unittest.TestCase):
                  'name': 'R%d' % n,
                  'peopleType': 'Actor',
                  'image': 'http://x/characterImage.jpg',
-                 'personImgURL': 'http://x/actorImage.jpg'} for n in range(5)]
+                 'personImgURL': 'http://x/personImage.jpg'} for n in range(5)]
         roles = mapping.people_from({'characters': cast})
         self.assertEqual(len(roles), 5)
         for n in range(5):
             self.assertEqual(roles[n]['role'], 'R%d' % n)
             self.assertEqual(roles[n]['thumb'], "http://x/characterImage.jpg")
 
+    def test_invalid_option_returns_character_image(self):
+        cast = [{'personName': 'P%d' % n,
+                 'name': 'R%d' % n,
+                 'peopleType': 'Actor',
+                 'image': 'http://x/characterImage.jpg',
+                 'personImgURL': 'http://x/personImage.jpg'} for n in range(5)]
+        os.environ['TVDB_CAST_IMAGE_TYPE'] = 'yearbookphoto'
+        try:
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+            self.assertEqual(config_mod.config.cast_image_type.lower(), 'yearbookphoto')
+            roles = mapping.people_from({'characters': cast})
+        finally:
+            os.environ.pop('TVDB_CAST_IMAGE_TYPE', None)
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+
+        self.assertEqual(len(roles), 5)
+        for n in range(5):
+            self.assertEqual(roles[n]['role'], 'R%d' % n)
+            self.assertEqual(roles[n]['thumb'], "http://x/characterImage.jpg")
+
+    def test_return_person_image(self):
+        cast = [{'personName': 'P%d' % n,
+                 'name': 'R%d' % n,
+                 'peopleType': 'Actor',
+                 'image': 'http://x/characterImage.jpg',
+                 'personImgURL': 'http://x/personImage.jpg'} for n in range(5)]
+        os.environ['TVDB_CAST_IMAGE_TYPE'] = 'person'
+        try:
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+            self.assertEqual(config_mod.config.cast_image_type.lower(), 'person')
+            roles = mapping.people_from({'characters': cast})
+        finally:
+            os.environ.pop('TVDB_CAST_IMAGE_TYPE', None)
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+
+
+        self.assertEqual(len(roles), 5)
+        for n in range(5):
+            self.assertEqual(roles[n]['role'], 'R%d' % n)
+            self.assertEqual(roles[n]['thumb'], "http://x/personImage.jpg")
+
+    def test_return_person_image_with_mixed_case(self):
+        cast = [{'personName': 'P%d' % n,
+                 'name': 'R%d' % n,
+                 'peopleType': 'Actor',
+                 'image': 'http://x/characterImage.jpg',
+                 'personImgURL': 'http://x/personImage.jpg'} for n in range(5)]
+        os.environ['TVDB_CAST_IMAGE_TYPE'] = 'pErSoN'
+        try:
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+            self.assertEqual(config_mod.config.cast_image_type.lower(), 'person')
+            roles = mapping.people_from({'characters': cast})
+        finally:
+            os.environ.pop('TVDB_CAST_IMAGE_TYPE', None)
+            importlib.reload(config_mod)
+            importlib.reload(mapping)
+
+
+        self.assertEqual(len(roles), 5)
+        for n in range(5):
+            self.assertEqual(roles[n]['role'], 'R%d' % n)
+            self.assertEqual(roles[n]['thumb'], "http://x/personImage.jpg")
+
     def test_return_character_image(self):
         cast = [{'personName': 'P%d' % n,
                  'name': 'R%d' % n,
                  'peopleType': 'Actor',
                  'image': 'http://x/characterImage.jpg',
-                 'personImgURL': 'http://x/actorImage.jpg'} for n in range(5)]
-        os.environ['TVDB_USE_CAST_CHARACTER_IMAGES'] = 'True'
+                 'personImgURL': 'http://x/personImage.jpg'} for n in range(5)]
+        os.environ['TVDB_CAST_IMAGE_TYPE'] = 'character'
         try:
             importlib.reload(config_mod)
             importlib.reload(mapping)
-            self.assertEqual(config_mod.config.use_cast_character_images, True)
+            self.assertEqual(config_mod.config.cast_image_type.lower(), 'character')
             roles = mapping.people_from({'characters': cast})
         finally:
-            os.environ.pop('TVDB_USE_CAST_CHARACTER_IMAGES', None)
+            os.environ.pop('TVDB_CAST_IMAGE_TYPE', None)
             importlib.reload(config_mod)
             importlib.reload(mapping)
 
@@ -314,20 +382,19 @@ class ImageTest(unittest.TestCase):
             self.assertEqual(roles[n]['role'], 'R%d' % n)
             self.assertEqual(roles[n]['thumb'], "http://x/characterImage.jpg")
 
-    def test_return_actor_image(self):
+    def test_return_character_image_if_no_person_image(self):
         cast = [{'personName': 'P%d' % n,
                  'name': 'R%d' % n,
                  'peopleType': 'Actor',
-                 'image': 'http://x/characterImage.jpg',
-                 'personImgURL': 'http://x/actorImage.jpg'} for n in range(5)]
-        os.environ['TVDB_USE_CAST_CHARACTER_IMAGES'] = 'False'
+                 'image': 'http://x/characterImage.jpg'} for n in range(5)]
+        os.environ['TVDB_CAST_IMAGE_TYPE'] = 'person'
         try:
             importlib.reload(config_mod)
             importlib.reload(mapping)
-            self.assertEqual(config_mod.config.use_cast_character_images, False)
+            self.assertEqual(config_mod.config.cast_image_type.lower(), 'person')
             roles = mapping.people_from({'characters': cast})
         finally:
-            os.environ.pop('TVDB_USE_CAST_CHARACTER_IMAGES', None)
+            os.environ.pop('TVDB_CAST_IMAGE_TYPE', None)
             importlib.reload(config_mod)
             importlib.reload(mapping)
 
@@ -335,7 +402,7 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(len(roles), 5)
         for n in range(5):
             self.assertEqual(roles[n]['role'], 'R%d' % n)
-            self.assertEqual(roles[n]['thumb'], "http://x/actorImage.jpg")
+            self.assertEqual(roles[n]['thumb'], "http://x/characterImage.jpg")
 
 class CacheTest(unittest.TestCase):
     def setUp(self):
