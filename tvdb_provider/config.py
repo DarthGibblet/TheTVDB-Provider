@@ -132,6 +132,7 @@ class Config(object):
     include_cast = _bool('TVDB_INCLUDE_CAST', True)
     include_crew = _bool('TVDB_INCLUDE_CREW', True)
     max_cast = _int('TVDB_MAX_CAST', 40)
+    cast_image_type = _str('TVDB_CAST_IMAGE_TYPE', 'character')
     collections_from_networks = _bool('TVDB_COLLECTIONS_FROM_NETWORKS', False)
     collections_from_genres = _bool('TVDB_COLLECTIONS_FROM_GENRES', False)
     artwork_language_filter = _bool('TVDB_ARTWORK_LANGUAGE_FILTER', True)
