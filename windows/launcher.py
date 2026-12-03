@@ -35,6 +35,12 @@ WINDOWS_SECTION = '''
 # Also write the log to tvdb-provider.log next to the exe. It rolls over
 # at 5 MB and keeps three old files.
 #TVDB_LOG_FILE=true
+
+# Running this next to the Docker provider on one Plex server? Plex allows
+# one provider per identifier, so give this one its own (it must start
+# with tv.plex.agents.custom.) and a different PORT:
+#TVDB_IDENTIFIER=tv.plex.agents.custom.tvdbwin
+#TVDB_TITLE=TheTVDB Windows
 '''
 
 

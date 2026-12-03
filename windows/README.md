@@ -23,6 +23,22 @@ Windows-only settings in `tvdb-provider.env`:
 It runs while its window is open. Windows Firewall asks on first run:
 allow private networks if Plex is on another machine.
 
+## Next to the Docker provider
+
+Plex allows one provider per identifier, and the exe starts with the same
+one as the Docker image. To run both against one Plex server (to try the
+exe, say), give the exe its own identity and port in `tvdb-provider.env`:
+
+```
+TVDB_IDENTIFIER=tv.plex.agents.custom.tvdbwin
+TVDB_TITLE=TheTVDB Windows
+PORT=8095
+```
+
+Without that, Plex says an agent with that name already exists. The
+identifier must start with `tv.plex.agents.custom.`, and shows matched
+through one identity have to match again under another.
+
 ## Building it
 
 `windows\build.bat`, with Python 3.9+ on PATH, or `set PYTHON=<path to python.exe>`
