@@ -1,0 +1,30 @@
+# Windows build (proof of concept)
+
+`tvdb-provider.exe` is the same provider as the Docker image, in one file,
+served by waitress instead of gunicorn.
+
+## Running it
+
+1. Put `tvdb-provider.exe` in a folder of its own.
+2. Run it once. It writes `tvdb-provider.env` next to itself and stops.
+3. Put your `TVDB_API_KEY` (and `TVDB_PIN`, if your key needs one) in that
+   file. Every other setting from the Docker `.env` works here too.
+4. Run it again. In Plex, add `http://<this-pc>:8081/tvdb` as a provider.
+
+Windows-only settings in `tvdb-provider.env`:
+
+| Setting | Default | |
+|---|---|---|
+| `TVDB_HOST` | `0.0.0.0` | Address to listen on |
+| `PORT` | `8081` | Port to listen on |
+| `TVDB_LOG_FILE` | `true` | Also log to `tvdb-provider.log`, rolled at 5 MB, three kept |
+| `TVDB_LOG_LEVEL` | `INFO` | Same as Docker |
+
+It runs while its window is open. Windows Firewall asks on first run:
+allow private networks if Plex is on another machine.
+
+## Building it
+
+`windows\build.bat`, with Python 3.9+ on PATH, or `set PYTHON=<path to python.exe>`
+first to pick one (avoid the Microsoft Store Python). It makes a venv in
+`windows\.venv`, runs the tests, and writes `windows\dist\tvdb-provider.exe`.
